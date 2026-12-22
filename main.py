@@ -16,6 +16,30 @@ def _build_run_map() -> _RunMap:
     )
 
 
+def _encode_sparse(b: bytes, nz: int, n: int) -> bytes:
+    """Fast path when most runs have length 1 (few continuation zero bytes)."""
+    z = nz.to_bytes(n, "big")
+    s = b.decode("ascii")
+    t = "1".join(s) + "1"
+    out: list[str] = []
+    append = out.append
+    last = 0
+    pos = z.find(b"\x00")
+    while pos != -1:
+        start = pos - 1
+        end = pos + 1
+        while end < n and z[end] == 0:
+            end += 1
+        if start > last:
+            append(t[last * 2 : start * 2])
+        append(f"{s[start]}{end - start}")
+        last = end
+        pos = z.find(b"\x00", end)
+    if last < n:
+        append(t[last * 2 :])
+    return "".join(out).encode("ascii")
+
+
 def encode_rle(data: bytes) -> bytes:
     """Encode one line of lowercase ASCII letters into run-length bytes."""
     b = data.rstrip(b"\r\n")
@@ -38,24 +62,7 @@ def encode_rle(data: bytes) -> bytes:
         return ("1".join(b.decode("ascii")) + "1").encode("ascii")
 
     if zc * 8 < n:
-        z = nz.to_bytes(n, "big")
-        s = b.decode("ascii")
-        t = "1".join(s) + "1"
-        out: list[str] = []
-        append = out.append
-        last = 0
-        pos = z.find(b"\x00")
-        while pos != -1:
-            start = pos - 1
-            end = pos + 1
-            while end < n and z[end] == 0:
-                end += 1
-            append(t[last * 2 : start * 2])
-            append(f"{s[start]}{end - start}")
-            last = end
-            pos = z.find(b"\x00", end)
-        append(t[last * 2 :])
-        return "".join(out).encode("ascii")
+        return _encode_sparse(b, nz, n)
 
     run_map = _build_run_map()
     it = iter(u.split(b"\xc3"))
